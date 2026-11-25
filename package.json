@@ -1,0 +1,21 @@
+{
+  "name": "graham-wong-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "prototype": "astro dev --open /prototype"
+  },
+  "dependencies": {
+    "astro": "^7.4.12",
+    "gsap": "^3.15.1",
+    "lenis": "^1.3.27",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2"
+  }
+}

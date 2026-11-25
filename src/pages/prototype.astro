@@ -1,0 +1,47 @@
+---
+// PROTOTYPE — throwaway. Five directions (E = hybrid of B + A + C) for the personal
+// site, switchable via ?variant=A|B|C|D|E on this one route. Not for production.
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.png" />
+    <title>Graham Wong — prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@300;500;800;900&family=JetBrains+Mono:wght@300;400;700&family=Fraunces:ital,opsz,wght@0,9..144,300;1,9..144,300&display=swap"
+      rel="stylesheet"
+    />
+    <style is:global>
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body { -webkit-font-smoothing: antialiased; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      import { mountSwitcher } from '../prototype/switcher';
+
+      const loaders = {
+        A: () => import('../prototype/variants/a-signal'),
+        B: () => import('../prototype/variants/b-halftone'),
+        C: () => import('../prototype/variants/c-instrument'),
+        D: () => import('../prototype/variants/d-object'),
+        E: () => import('../prototype/variants/e-hybrid'),
+      } as const;
+      type Key = keyof typeof loaders;
+      const keys = Object.keys(loaders) as Key[];
+
+      const param = (new URLSearchParams(location.search).get('variant') ?? 'A').toUpperCase();
+      const current: Key = (keys as string[]).includes(param) ? (param as Key) : 'A';
+
+      const mod = await loaders[current]();
+      mod.mount(document.getElementById('root')!);
+      if (import.meta.env.DEV) mountSwitcher(keys, current, mod.name);
+    </script>
+  </body>
+</html>
