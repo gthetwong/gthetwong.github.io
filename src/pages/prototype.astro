@@ -1,6 +1,10 @@
 ---
-// PROTOTYPE — throwaway. Five directions (E = hybrid of B + A + C) for the personal
-// site, switchable via ?variant=A|B|C|D|E on this one route. Not for production.
+// PROTOTYPE — throwaway. Directions for the personal site, switchable via
+// ?variant=A…J on this one route. Round 1: A–E (E = hybrid of B + A + C).
+// Round 2: F–H, all built on the shared halftone + keyboard synth. I = cursor lab
+// (picked: lens). J = uncropped "plate" home page.
+// SHORTLIST (2026-11-26): E, G, J. G may become its own project; J's typing/audio
+// was moved out to a future projects section. Not for production.
 ---
 <!doctype html>
 <html lang="en">
@@ -12,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@300;500;800;900&family=JetBrains+Mono:wght@300;400;700&family=Fraunces:ital,opsz,wght@0,9..144,300;1,9..144,300&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;1,6..96,400&family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@300;500;800;900&family=JetBrains+Mono:wght@300;400;700&family=Fraunces:ital,opsz,wght@0,9..144,300;1,9..144,300&display=swap"
       rel="stylesheet"
     />
     <style is:global>
@@ -32,6 +36,12 @@
         C: () => import('../prototype/variants/c-instrument'),
         D: () => import('../prototype/variants/d-object'),
         E: () => import('../prototype/variants/e-hybrid'),
+        // round 2 — keepers: halftone + keyboard-as-instrument (src/prototype/shared)
+        F: () => import('../prototype/variants/f-press'),
+        G: () => import('../prototype/variants/g-score'),
+        H: () => import('../prototype/variants/h-prompt'),
+        I: () => import('../prototype/variants/i-cursor'),
+        J: () => import('../prototype/variants/j-plate'),
       } as const;
       type Key = keyof typeof loaders;
       const keys = Object.keys(loaders) as Key[];

@@ -6,6 +6,7 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
+import { COVER_GLSL, photoFocus, photoUrl } from '../shared/photo';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -52,11 +53,10 @@ const css = `
 
 const frag = `
 precision highp float;
-uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse;
+uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse; uniform vec2 uFocus;
 uniform float uCell; uniform float uTime; uniform float uPush;
 varying vec2 vUv;
-vec2 cover(vec2 uv){ float rs = uRes.x/uRes.y, ri = uImg.x/uImg.y;
-  vec2 s = rs > ri ? vec2(1., ri/rs) : vec2(rs/ri, 1.); return (uv - .5) * s + .5; }
+${COVER_GLSL}
 void main(){
   vec2 px = vUv * uRes;
   // rotate the dot grid 15deg like a real screen
@@ -150,7 +150,7 @@ export function mount(root: HTMLElement) {
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const U = (n: string) => gl.getUniformLocation(prog, n);
 
-  const img = new Image(); img.src = '/graham.jpg';
+  const img = new Image(); img.src = photoUrl();
   img.onload = () => {
     const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -159,6 +159,7 @@ export function mount(root: HTMLElement) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.uniform2f(U('uImg'), img.width, img.height);
+    const [fx, fy] = photoFocus(); gl.uniform2f(U('uFocus'), fx, fy);
     gsap.from(state, { cell: 60, duration: 2.2, ease: 'expo.out' });
   };
 

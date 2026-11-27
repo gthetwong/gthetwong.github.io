@@ -8,6 +8,8 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
+import { COVER_GLSL, photoFocus, photoUrl } from '../shared/photo';
+import { createCursor, LENS_GLSL } from '../shared/cursor';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -111,15 +113,15 @@ function fullscreen(canvas: HTMLCanvasElement, frag: string) {
 }
 
 // Halftone: grid the screen, size each dot by how dark the photo is there.
-// Plus: cursor pushes dots away, and note "ripples" travel outward as rings.
+// Plus: a small lens under the cursor (shared/cursor.ts), and note "ripples" travel outward as rings.
 const halftoneFrag = `
 precision highp float;
-uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse;
-uniform float uCell; uniform float uPush; uniform float uScale; uniform float uTime; uniform float uLevel;
+uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uFocus;
+uniform float uCell; uniform float uScale; uniform float uTime; uniform float uLevel;
 uniform vec3 uRip[6];
 varying vec2 vUv;
-vec2 cover(vec2 uv){ float rs = uRes.x/uRes.y, ri = uImg.x/uImg.y;
-  vec2 s = rs > ri ? vec2(1., ri/rs) : vec2(rs/ri, 1.); return (uv - .5) * s + .5; }
+${COVER_GLSL}
+${LENS_GLSL}
 void main(){
   vec2 px = vUv * uRes;
   float a = .26;
@@ -128,8 +130,8 @@ void main(){
   vec2 cell = floor(g / uCell) * uCell + uCell * .5;
   vec2 cpx = Ri * cell;
 
-  vec2 toM = cpx - uMouse; float dm = length(toM);
-  vec2 push = normalize(toM + 1e-4) * uPush * exp(-dm * dm / (18000. * uScale * uScale));
+  float lensHeat; vec2 src = lens(cpx, lensHeat);
+  vec2 push = vec2(0.);
 
   // ripples: a gaussian ring expanding from where each note was played
   float boost = 0.;
@@ -143,12 +145,12 @@ void main(){
     boost += w;
   }
 
-  float lum = dot(texture2D(uTex, cover((cpx - push) / uRes)).rgb, vec3(.299,.587,.114));
+  float lum = dot(texture2D(uTex, cover((src - push) / uRes)).rgb, vec3(.299,.587,.114));
   float r = (1. - lum) * uCell * .62 * (1. + uLevel * .5 + boost * .35);
   float d = length(g - cell);
   float dotMask = 1. - smoothstep(r - .9, r + .9, d);
   vec3 paper = vec3(.949,.941,.922), ink = vec3(.067), acc = vec3(1., .231, 0.);
-  float heat = clamp(exp(-dm * dm / (9000. * uScale * uScale)) + boost * .45, 0., 1.);
+  float heat = clamp(lensHeat + boost * .45, 0., 1.);
   gl_FragColor = vec4(mix(paper, mix(ink, acc, heat * .9), dotMask), 1.);
 }`;
 
@@ -331,23 +333,18 @@ export function mount(root: HTMLElement) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.uniform2f(ht.u('uImg'), img.width, img.height);
+    const [fx, fy] = photoFocus(); gl.uniform2f(ht.u('uFocus'), fx, fy);
     gsap.from(htState, { cell: 60, duration: 2.2, ease: 'expo.out' });
   };
-  img.src = '/graham.jpg';
-  const htState = { cell: 9, push: 0 };
-  const hm = { x: -9999, y: -9999, tx: -9999, ty: -9999 };
+  img.src = photoUrl();
+  const htState = { cell: 5 };
+  const cursor = createCursor(); cursor.attach(htCanvas);
   const toCanvasPx = (cx: number, cy: number) => {
     const r = htCanvas.getBoundingClientRect(); const dpr = htCanvas.width / r.width;
     return { x: (cx - r.left) * dpr, y: (r.height - (cy - r.top)) * dpr };
   };
-  htCanvas.addEventListener('pointermove', (e) => {
-    const p = toCanvasPx(e.clientX, e.clientY); hm.tx = p.x; hm.ty = p.y;
-    if (hm.x < -9000) { hm.x = p.x; hm.y = p.y; }
-    gsap.to(htState, { push: 60, duration: .4, overwrite: 'auto' });
-  });
-  htCanvas.addEventListener('pointerleave', () => gsap.to(htState, { push: 0, duration: 1.2, ease: 'elastic.out(1,.4)', overwrite: 'auto' }));
   ScrollTrigger.create({ trigger: '.hy .hero', start: 'top top', end: 'bottom top', scrub: true,
-    onUpdate: (s) => { htState.cell = 9 + s.progress * 40; } });
+    onUpdate: (s) => { htState.cell = 5 + s.progress * 40; } });
 
   // ripple ring buffer: [x, y, startTime] in canvas px
   const ripples = new Float32Array(6 * 3).fill(-999);
@@ -411,12 +408,13 @@ export function mount(root: HTMLElement) {
 
     // hero (skip GPU work when scrolled out of view)
     if (htCanvas.getBoundingClientRect().bottom > 0) {
-      hm.x += (hm.tx - hm.x) * .12; hm.y += (hm.ty - hm.y) * .12;
+      cursor.update();
       const scale = htCanvas.width / htCanvas.clientWidth; const { gl, u } = ht;
       gl.uniform2f(u('uRes'), htCanvas.width, htCanvas.height);
-      gl.uniform2f(u('uMouse'), hm.x, hm.y);
+      const lp = toCanvasPx(cursor.x, cursor.y); // client → canvas px every frame, so scrolling stays correct
+      gl.uniform2f(u('uLensPos'), lp.x, lp.y); gl.uniform1f(u('uLensAmt'), cursor.amt);
+      gl.uniform1f(u('uLensRad'), cursor.radius * scale); gl.uniform1f(u('uLensStr'), cursor.strength);
       gl.uniform1f(u('uCell'), htState.cell * scale);
-      gl.uniform1f(u('uPush'), htState.push * scale);
       gl.uniform1f(u('uScale'), scale);
       gl.uniform1f(u('uTime'), t);
       gl.uniform1f(u('uLevel'), Math.min(level * 4, 1));
