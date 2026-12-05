@@ -6,6 +6,11 @@
 // `push` shoves dots away from params.mouse (used for one-off jolts), "ripples" travel
 // outward as rings, and an optional second ink layer at another angle (offset
 // slightly) fakes risograph misregistration.
+// `process: true` = full-colour CMYK, like a magazine: the photo is split into
+// cyan / magenta / yellow / black, each printed as its own dot screen at its own
+// angle (15° / 75° / 0° / 45° — spread apart so the grids don't beat into
+// moiré), and the four are multiplied onto the paper like overprinted ink.
+// Needs a colour source; a B&W photo only ever lands on the black plate.
 //
 // Source can be an <img>, a <video> (webcam) or a <canvas> (live-drawn text).
 
@@ -28,6 +33,8 @@ export interface Params {
   dual: number;        // 0..1 second ink layer strength
   ink2: RGB; angle2: number; offset2: [number, number]; // CSS px
   focus: [number, number]; // crop focal point, 0..1 from top-left (see photo.ts)
+  tooth: number;       // 0..1 paper tooth: ink spreads unevenly → ragged dot edges
+  process: boolean;    // CMYK four-colour mode (ink / ink2 / dual ignored)
   rippleHeat: number;  // how much a ripple tints dots with the accent colour
   ripplePush: number;  // how far a ripple shoves dots, CSS px
 }
@@ -39,7 +46,7 @@ precision highp float;
 uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse; uniform vec2 uOff2; uniform vec2 uFocus;
 uniform float uCell; uniform float uAngle; uniform float uAngle2; uniform float uPush; uniform float uScale;
 uniform float uTime; uniform float uLevel; uniform float uDual; uniform float uMirror; uniform float uInvert;
-uniform float uRipHeat; uniform float uRipPush;
+uniform float uRipHeat; uniform float uRipPush; uniform float uProcess; uniform float uTooth;
 uniform vec3 uPaper; uniform vec3 uInk; uniform vec3 uInk2; uniform vec3 uAcc;
 uniform vec3 uRip[${MAX_RIPPLES}];
 varying vec2 vUv;
@@ -47,14 +54,39 @@ varying vec2 vUv;
 ${COVER_GLSL}
 ${LENS_GLSL}
 
-float lumAt(vec2 px){
+
+// Value noise (smooth random field) for paper tooth. Set once per pixel in
+// main(); every plate shares it, because it's the same paper under each ink.
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
+}
+float gTooth = 0.;
+
+vec3 rgbAt(vec2 px){
   vec2 uv = px / uRes; if (uMirror > .5) uv.x = 1. - uv.x;
-  float l = dot(texture2D(uTex, cover(uv)).rgb, vec3(.299,.587,.114));
-  return uInvert > .5 ? 1. - l : l;
+  return texture2D(uTex, cover(uv)).rgb;
+}
+
+// How much ink a plate wants at px, 0..1.
+//  ch < 0: single-ink mode — darkness (or lightness, if inverted)
+//  ch 0..3: CMYK separation, "full grey replacement": black takes all the
+//  shared darkness, C/M/Y only carry the colour left over. Keeps neutrals clean.
+//  The textbook formula divides the leftovers by (1 - k) to rescale them; in
+//  shadows that's dividing by ~0, which blows JPEG noise up into colour blotches.
+//  Skipping the rescale keeps shadows clean at the cost of slightly duller darks.
+float inkAt(vec2 px, float ch){
+  vec3 c = rgbAt(px);
+  if (ch < 0.) { float l = dot(c, vec3(.299,.587,.114)); return uInvert > .5 ? l : 1. - l; }
+  float k = 1. - max(c.r, max(c.g, c.b));
+  if (ch > 2.5) return k;
+  vec3 cmy = 1. - c - k;
+  return ch < .5 ? cmy.x : ch < 1.5 ? cmy.y : cmy.z;
 }
 
 // one ink layer: returns dot coverage 0..1, writes "heat" (cursor/ripple energy)
-float layer(vec2 px, float ang, vec2 off, out float heat){
+float layer(vec2 px, float ang, vec2 off, float ch, out float heat){
   mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
   mat2 Ri = mat2(cos(ang), sin(ang), -sin(ang), cos(ang));
   vec2 g = R * (px + off);
@@ -78,19 +110,40 @@ float layer(vec2 px, float ang, vec2 off, out float heat){
   }
   heat = clamp(heat + boost * uRipHeat, 0., 1.);
 
-  float lum = lumAt(src - push);
-  float rad = (1. - lum) * uCell * .62 * (1. + uLevel * .5 + boost * .35);
+  float amt = inkAt(src - push, ch);
+  // process: radius ∝ sqrt(coverage), so dot AREA matches the ink amount (colour
+  // balance depends on it); r ≈ .7·cell is where neighbouring dots meet.
+  float rad = (ch < 0. ? amt * .62 : sqrt(amt) * .7) * uCell * (1. + uLevel * .5 + boost * .35);
+  // tooth: wobble the dot's edge by the paper noise (only matters near the edge)
+  rad += gTooth * uCell * .18;
   return 1. - smoothstep(rad - .9, rad + .9, length(g - cell));
 }
 
 void main(){
   vec2 px = vUv * uRes;
+  // two octaves: fibre-scale (~1.5px) + clump-scale (~5px), centred on 0
+  gTooth = ((vnoise(px / (1.5 * uScale)) * .6 + vnoise(px / (5. * uScale)) * .4) - .5) * 2. * uTooth;
+  vec3 paper = uPaper, ink = uInk, acc = uAcc; float dual = uDual;
+
   float hA, hB;
-  float a = layer(px, uAngle, vec2(0.), hA);
-  vec3 col = mix(uPaper, mix(uInk, uAcc, hA * .9), a);
-  if (uDual > 0.) {
-    float b = layer(px, uAngle2, uOff2, hB);
-    col *= mix(vec3(1.), uInk2, b * uDual);   // multiply, like overprinting ink
+  if (uProcess > .5) {
+    // process inks (approx. ISO coated), multiplied: each absorbs its own light
+    float c = layer(px, .2618, vec2(0.), 0., hA);   // 15°
+    float m = layer(px, 1.309, vec2(0.), 1., hB);   // 75°
+    float y = layer(px, 0.,    vec2(0.), 2., hB);   // 0° (yellow: least visible, worst angle)
+    float k = layer(px, .7854, vec2(0.), 3., hB);   // 45° (black: most visible, best angle)
+    vec3 col = paper;
+    col *= mix(vec3(1.), vec3(0., .63, .91), c);
+    col *= mix(vec3(1.), vec3(.89, 0., .5), m);
+    col *= mix(vec3(1.), vec3(1., .93, 0.), y);
+    col *= mix(vec3(1.), vec3(.14, .12, .13), k);
+    gl_FragColor = vec4(col, 1.); return;
+  }
+  float a = layer(px, uAngle, vec2(0.), -1., hA);
+  vec3 col = mix(paper, mix(ink, acc, hA * .9), a);
+  if (dual > 0.) {
+    float b = layer(px, uAngle2, uOff2, -1., hB);
+    col *= mix(vec3(1.), uInk2, b * dual);      // multiply, like overprinting ink
   }
   gl_FragColor = vec4(col, 1.);
 }`;
@@ -163,7 +216,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     cell: 5, angle: .26, push: 0, mouse: [-9999, -9999], level: 0, time: 0,
     paper: hex('#f2f0eb'), ink: hex('#111111'), accent: hex('#ff3b00'),
     invert: false, mirror: false, dual: 0, ink2: hex('#0078bf'), angle2: 1.31, offset2: [0, 0],
-    rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
+    process: false, tooth: 0, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
   };
 
   // cursor lens: follows the pointer over this canvas (lag + springy in/out)
@@ -183,10 +236,12 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     gl.uniform1f(u('uCell'), p.cell * s); gl.uniform1f(u('uPush'), p.push * s); gl.uniform1f(u('uScale'), s);
     gl.uniform1f(u('uAngle'), p.angle); gl.uniform1f(u('uAngle2'), p.angle2);
     gl.uniform1f(u('uTime'), p.time); gl.uniform1f(u('uLevel'), p.level); gl.uniform1f(u('uDual'), p.dual);
+    gl.uniform1f(u('uProcess'), p.process ? 1 : 0); gl.uniform1f(u('uTooth'), p.tooth);
     gl.uniform1f(u('uMirror'), p.mirror ? 1 : 0); gl.uniform1f(u('uInvert'), p.invert ? 1 : 0);
     gl.uniform3fv(u('uPaper'), p.paper); gl.uniform3fv(u('uInk'), p.ink);
     gl.uniform3fv(u('uInk2'), p.ink2); gl.uniform3fv(u('uAcc'), p.accent);
     gl.uniform2f(u('uFocus'), p.focus[0], p.focus[1]);
+
     gl.uniform1f(u('uRipHeat'), p.rippleHeat); gl.uniform1f(u('uRipPush'), p.ripplePush);
     gl.uniform3fv(u('uRip[0]'), ripples);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

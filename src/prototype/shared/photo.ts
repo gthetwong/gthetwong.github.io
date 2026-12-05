@@ -8,10 +8,14 @@
 // slides to put it centred across and a third of the way down (rule of thirds),
 // clamped so we never sample outside the image.
 export const DEFAULT_PHOTO = 'portrait';
+// Colour version of the same shot. K swaps to it only in the Process palette
+// (CMYK needs colour to separate; the drawing theme stays B&W otherwise).
+export const COLOUR_PHOTO = 'img-1583';
 
 // Focal points, 0..1 from the TOP-LEFT of the photo. Tune live with ?focus=x,y
 const FOCUS: Record<string, [number, number]> = {
   portrait: [.54, .3], // face
+  'img-1583': [.58, .31], // face (same shot, colour)
 };
 
 export function photoName(): string {

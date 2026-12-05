@@ -1,4 +1,5 @@
-// PROTOTYPE — the cursor "feel" chosen in the cursor lab (variant I): a LENS.
+// PROTOTYPE — the cursor "feel" chosen in the cursor lab (variant I, removed;
+// see git 9916aae for the 8 styles compared): a LENS.
 //
 // Two parts:
 //  1. createCursor(): pointer → smoothed position (lag) + an "activity" amount

@@ -1,10 +1,11 @@
 ---
 // PROTOTYPE — throwaway. Directions for the personal site, switchable via
-// ?variant=A…J on this one route. Round 1: A–E (E = hybrid of B + A + C).
-// Round 2: F–H, all built on the shared halftone + keyboard synth. I = cursor lab
-// (picked: lens). J = uncropped "plate" home page.
-// SHORTLIST (2026-11-26): E, G, J. G may become its own project; J's typing/audio
-// was moved out to a future projects section. Not for production.
+// ?variant= on this one route. Pruned 2026-12-04 to reduce noise: A (Signal),
+// C (Instrument), D (Object, three.js), H (Prompt) and I (Cursor lab — picked
+// the lens, now shared/cursor.ts) are in git history (commit 9916aae).
+// Remaining: B (halftone editorial), E (hybrid + sound field), F (riso press),
+// G (score), J (plate home page), K (J as a technical drawing, D-DIN).
+// SHORTLIST: E, G, J (+ K). Not for production.
 ---
 <!doctype html>
 <html lang="en">
@@ -31,23 +32,19 @@
       import { mountSwitcher } from '../prototype/switcher';
 
       const loaders = {
-        A: () => import('../prototype/variants/a-signal'),
         B: () => import('../prototype/variants/b-halftone'),
-        C: () => import('../prototype/variants/c-instrument'),
-        D: () => import('../prototype/variants/d-object'),
         E: () => import('../prototype/variants/e-hybrid'),
         // round 2 — keepers: halftone + keyboard-as-instrument (src/prototype/shared)
         F: () => import('../prototype/variants/f-press'),
         G: () => import('../prototype/variants/g-score'),
-        H: () => import('../prototype/variants/h-prompt'),
-        I: () => import('../prototype/variants/i-cursor'),
         J: () => import('../prototype/variants/j-plate'),
+        K: () => import('../prototype/variants/k-drawing'),
       } as const;
       type Key = keyof typeof loaders;
       const keys = Object.keys(loaders) as Key[];
 
-      const param = (new URLSearchParams(location.search).get('variant') ?? 'A').toUpperCase();
-      const current: Key = (keys as string[]).includes(param) ? (param as Key) : 'A';
+      const param = (new URLSearchParams(location.search).get('variant') ?? 'J').toUpperCase();
+      const current: Key = (keys as string[]).includes(param) ? (param as Key) : 'J'; // default: the home page candidate
 
       const mod = await loaders[current]();
       mod.mount(document.getElementById('root')!);
