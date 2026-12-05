@@ -11,6 +11,10 @@
 // angle (15° / 75° / 0° / 45° — spread apart so the grids don't beat into
 // moiré), and the four are multiplied onto the paper like overprinted ink.
 // Needs a colour source; a B&W photo only ever lands on the black plate.
+// `sketch: true` = pen-and-ink drawing instead of dots: contour lines from edge
+// detection (Sobel) + cross-hatching for tone, one ink. Overrides process/dual.
+// `fill: true` (+ setFill(canvas) from shared/regions.ts) adds colour: flat
+// areas of the photo's averaged colour, outlined in ink, hatched on top.
 //
 // Source can be an <img>, a <video> (webcam) or a <canvas> (live-drawn text).
 
@@ -33,6 +37,8 @@ export interface Params {
   dual: number;        // 0..1 second ink layer strength
   ink2: RGB; angle2: number; offset2: [number, number]; // CSS px
   focus: [number, number]; // crop focal point, 0..1 from top-left (see photo.ts)
+  sketch: boolean;
+  fill: boolean;       // sketch only: flat averaged-colour areas under the ink (needs setFill)     // pen-and-ink mode (contours + hatching) instead of dots
   lens: boolean;       // cursor magnifier (+ accent tint near it) on/off
   tooth: number;       // 0..1 paper tooth: ink spreads unevenly → ragged dot edges
   process: boolean;    // CMYK four-colour mode (ink / ink2 / dual ignored)
@@ -47,7 +53,7 @@ precision highp float;
 uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse; uniform vec2 uOff2; uniform vec2 uFocus;
 uniform float uCell; uniform float uAngle; uniform float uAngle2; uniform float uPush; uniform float uScale;
 uniform float uTime; uniform float uLevel; uniform float uDual; uniform float uMirror; uniform float uInvert;
-uniform float uRipHeat; uniform float uRipPush; uniform float uProcess; uniform float uTooth;
+uniform float uRipHeat; uniform float uRipPush; uniform float uProcess; uniform float uTooth; uniform float uSketch; uniform float uFillOn; uniform sampler2D uFill;
 uniform vec3 uPaper; uniform vec3 uInk; uniform vec3 uInk2; uniform vec3 uAcc;
 uniform vec3 uRip[${MAX_RIPPLES}];
 varying vec2 vUv;
@@ -120,6 +126,61 @@ float layer(vec2 px, float ang, vec2 off, float ch, out float heat){
   return 1. - smoothstep(rad - .9, rad + .9, length(g - cell));
 }
 
+// ---- sketch mode ---------------------------------------------------------
+vec3 fillAt(vec2 px){ return texture2D(uFill, cover(px / uRes)).rgb; }
+// How much ink the photo wants at px (0 paper … 1 solid), via the lens.
+float darkAt(vec2 px){ float h; return inkAt(lens(px, h), -1.); }
+
+// One family of parallel hatch lines at angle ang, sp apart, w thick.
+// Each line wobbles a little along its length (noise keyed to the line's index)
+// so it reads as drawn by hand rather than ruled.
+float hatch(vec2 px, float ang, float sp, float w){
+  vec2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * px;
+  float line = floor(r.y / sp);
+  float wob = (vnoise(vec2(r.x / (60. * uScale), line * 7.3)) - .5) * sp * .45;
+  float d = abs(fract((r.y + wob) / sp) - .5) * sp;      // distance to the line's centre
+  return 1. - smoothstep(w * .5 - .5, w * .5 + .5, d);
+}
+
+vec3 sketch(vec2 px){
+  // contours: Sobel operator = brightness gradient from the 8 neighbours.
+  // Sampled 2px apart so hair/fabric noise doesn't turn into scribble.
+  float s = 1.4 * uScale;
+  float tl = darkAt(px + vec2(-s, s)), t = darkAt(px + vec2(0., s)), tr = darkAt(px + vec2(s, s));
+  float l  = darkAt(px + vec2(-s, 0.)),                               r  = darkAt(px + vec2(s, 0.));
+  float bl = darkAt(px + vec2(-s, -s)), b = darkAt(px + vec2(0., -s)), br = darkAt(px + vec2(s, -s));
+  float gx = (tr + 2. * r + br) - (tl + 2. * l + bl);
+  float gy = (tl + 2. * t + tr) - (bl + 2. * b + br);
+  float edge = smoothstep(.45, 1.1, length(vec2(gx, gy)));
+
+  // tone: each darker band adds another hatch direction (like a drafter would)
+  // (levels first: push light tones to paper so highlights stay unhatched)
+  float tone = smoothstep(.2, .95, darkAt(px));
+  float sp = uCell * 1.7, w = .9 * uScale;
+  float hch = hatch(px, .785, sp, w) * smoothstep(.3, .38, tone);          // 45°
+  hch = max(hch, hatch(px, -.785, sp, w) * smoothstep(.55, .62, tone));    // 135°
+  hch = max(hch, hatch(px, 0., sp, w) * smoothstep(.75, .8, tone));        // horizontal
+  hch = max(hch, hatch(px, .785, sp * .5, w) * smoothstep(.9, .95, tone)); // dense, for near-black
+
+  float ink = max(edge, hch * .85);
+  ink = clamp(ink * (1. + gTooth * .6), 0., 1.); // uneven pressure / paper tooth
+  if (uFillOn < .5) return mix(uPaper, uInk, ink);
+
+  // colour areas: the fill texture is already flat per area (see regions.ts),
+  // so an area's outline is simply wherever the fill colour changes. Compare
+  // the 4 neighbours ~1px away; any difference = a boundary → ink line.
+  vec2 o = vec2(1.1 * uScale, 0.);
+  vec3 f = fillAt(px);
+  float dif = max(max(length(fillAt(px + o.xy) - fillAt(px - o.xy)), length(fillAt(px + o.yx) - fillAt(px - o.yx))), 0.);
+  float outline = smoothstep(.05, .14, dif);
+  // the wash already carries the value, so the hatching only needs to add
+  // texture: lighter, and contours softened so the outlines lead
+  float lines = max(outline * .9, max(edge, hch)); // photo contours keep the features
+  lines = clamp(lines * (1. + gTooth * .6), 0., 1.);
+  vec3 wash = mix(uPaper, f, .62); // watercolour-ish: the paper lifts every area a little
+  return mix(wash, uInk, lines);
+}
+
 void main(){
   vec2 px = vUv * uRes;
   // two octaves: fibre-scale (~1.5px) + clump-scale (~5px), centred on 0
@@ -127,6 +188,7 @@ void main(){
   vec3 paper = uPaper, ink = uInk, acc = uAcc; float dual = uDual;
 
   float hA, hB;
+  if (uSketch > .5) { gl_FragColor = vec4(sketch(px), 1.); return; }
   if (uProcess > .5) {
     // process inks (approx. ISO coated), multiplied: each absorbs its own light
     float c = layer(px, .2618, vec2(0.), 0., hA);   // 15°
@@ -180,6 +242,25 @@ export function createHalftone(canvas: HTMLCanvasElement) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255]));
 
+  // second texture (unit 1): the colour-areas fill for sketch mode. Units let
+  // a shader read several textures at once; the photo stays on unit 0, so the
+  // upload code (which always works on unit 0) doesn't need to change.
+  const fillTex = gl.createTexture(); let hasFill = false;
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fillTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255]));
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(u('uTex'), 0); gl.uniform1i(u('uFill'), 1);
+  const setFill = (c: HTMLCanvasElement | null) => {
+    hasFill = !!c; if (!c) return;
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fillTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, c);
+    gl.activeTexture(gl.TEXTURE0);
+  };
+
   let source: Source | null = null;
   let live = false; // re-upload every frame (video / live canvas)
   const size = (s: Source): [number, number] =>
@@ -217,7 +298,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     cell: 5, angle: .26, push: 0, mouse: [-9999, -9999], level: 0, time: 0,
     paper: hex('#f2f0eb'), ink: hex('#111111'), accent: hex('#ff3b00'),
     invert: false, mirror: false, dual: 0, ink2: hex('#0078bf'), angle2: 1.31, offset2: [0, 0],
-    process: false, tooth: 0, lens: true, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
+    process: false, tooth: 0, lens: true, sketch: false, fill: false, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
   };
 
   // cursor lens: follows the pointer over this canvas (lag + springy in/out)
@@ -238,6 +319,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     gl.uniform1f(u('uAngle'), p.angle); gl.uniform1f(u('uAngle2'), p.angle2);
     gl.uniform1f(u('uTime'), p.time); gl.uniform1f(u('uLevel'), p.level); gl.uniform1f(u('uDual'), p.dual);
     gl.uniform1f(u('uProcess'), p.process ? 1 : 0); gl.uniform1f(u('uTooth'), p.tooth);
+    gl.uniform1f(u('uSketch'), p.sketch ? 1 : 0); gl.uniform1f(u('uFillOn'), p.fill && hasFill ? 1 : 0);
     gl.uniform1f(u('uMirror'), p.mirror ? 1 : 0); gl.uniform1f(u('uInvert'), p.invert ? 1 : 0);
     gl.uniform3fv(u('uPaper'), p.paper); gl.uniform3fv(u('uInk'), p.ink);
     gl.uniform3fv(u('uInk2'), p.ink2); gl.uniform3fv(u('uAcc'), p.accent);
@@ -256,6 +338,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
       else upload();
     },
     refresh: upload, // call after redrawing a non-live canvas source
+    setFill,         // colour-areas canvas for sketch + fill (shared/regions.ts)
     ripple, render, resize,
   };
 }

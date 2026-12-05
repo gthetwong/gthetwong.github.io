@@ -33,6 +33,7 @@ import gsap from 'gsap';
 import Lenis from 'lenis';
 import { createHalftone, hex } from '../shared/halftone';
 import { COLOUR_PHOTO, photoName } from '../shared/photo';
+import { colourAreas } from '../shared/regions';
 
 export const name = 'Drawing — J as a technical drawing, D-DIN';
 
@@ -282,7 +283,7 @@ export function mount(root: HTMLElement) {
       <div class="print"><canvas></canvas><i class="scan"></i><i class="xh"></i><i class="xv"></i><i class="pick"></i>
         <i class="crop tl ml"></i><i class="crop tr ml"></i><i class="crop bl ml"></i><i class="crop br ml"></i>
       </div>
-      <figcaption class="lb"><span>Fig. <span class="fno">1</span> — <span class="fn">${photoName()}</span> · <span class="lpi">halftone</span> @ 15°</span><span class="xy">X ———— Y ————</span></figcaption>
+      <figcaption class="lb"><span>Fig. <span class="fno">1</span> — <span class="fn">${photoName()}</span> · <span class="lpi">halftone</span></span><span class="xy">X ———— Y ————</span></figcaption>
     </figure>
 
     <div class="col">
@@ -378,9 +379,9 @@ export function mount(root: HTMLElement) {
   // mono = used by the one-ink palettes (they only read brightness), colour =
   // used by Process (CMYK). A colour photo can serve as both.
   const FIGS = [
-    { mono: photoName(), colour: COLOUR_PHOTO }, // 1 Ident (?photo= overrides)
-    { mono: photoName(), colour: COLOUR_PHOTO }, // 2 Details: TODO photo 2 (old drawing on the desk?)
-    { mono: 'img-3145',  colour: 'img-3145' },   // 3 Say hello
+    { mono: photoName(), colour: COLOUR_PHOTO, sketch: false }, // 1 Ident (?photo= overrides)
+    { mono: photoName(), colour: COLOUR_PHOTO, sketch: false }, // 2 Details: TODO photo 2 (old drawing on the desk?)
+    { mono: 'img-3145',  colour: 'img-3145', sketch: true }, // 3 Say hello, as a pen-and-ink drawing
   ];
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const imgs = new Map<string, HTMLImageElement>();
@@ -389,6 +390,17 @@ export function mount(root: HTMLElement) {
     return imgs.get(name)!;
   };
   FIGS.forEach((f) => { getImg(f.mono); getImg(f.colour); }); // preload: no wait when paging
+  // Colour areas for sketch figures (F toggles): computed once per photo, off
+  // the critical path (a beat after load) so paging to the sheet doesn't hitch.
+  let fillOn = true;
+  const fills = new Map<string, HTMLCanvasElement>();
+  const fillFor = (name: string) => {
+    const im = getImg(name);
+    if (!fills.has(name) && im.complete && im.naturalWidth) fills.set(name, colourAreas(im));
+    return fills.get(name) ?? null;
+  };
+  FIGS.filter((f) => f.sketch).forEach((f) =>
+    getImg(f.colour).decode().then(() => setTimeout(() => fillFor(f.colour), 600)).catch(() => {}));
   let img = getImg(FIGS[0].mono);
   // Show a photo on the plate: canvas ratio, dimension lines, caption, texture.
   // Synchronous on purpose, so a view transition snapshot sees the new plate.
@@ -414,6 +426,9 @@ export function mount(root: HTMLElement) {
   };
   // Put sheet k's figure on the plate (for the current palette). `reprint`
   // replays the print-in; otherwise it swaps instantly (palette crossfade, load).
+  // caption spec: what the plate is made of
+  const spec = () => { $('.lpi').textContent = ht.params.sketch
+    ? 'pen + hatch · 45° / 135°' : `halftone ${Math.round(96 / CELL)} LPI @ 15°`; };
   let shown = '';
   const showFig = (k: number, reprint: boolean) => {
     const cmyk = 'cmyk' in PALETTES[offset], fig = FIGS[k];
@@ -423,7 +438,9 @@ export function mount(root: HTMLElement) {
       im.addEventListener('load', () => { if (current === k) showFig(k, false); }, { once: true }); return;
     }
     shown = key;
-    usePhoto(im, cmyk ? `${name} · 4-colour` : name);
+    ht.params.sketch = fig.sketch; spec();
+    if (fig.sketch) ht.setFill(fillFor(fig.colour));
+    usePhoto(im, cmyk && !fig.sketch ? `${name} · 4-colour` : name);
     if (reprint && !reduce) {
       rasterPass(1.1, .1);
       gsap.fromTo(ht.params, { cell: 24 }, { cell: CELL, duration: 1.5, ease: 'expo.out', overwrite: 'auto' });
@@ -454,6 +471,12 @@ export function mount(root: HTMLElement) {
   };
   fontBtn.addEventListener('click', toggleFont);
   addEventListener('keydown', (e) => { if (e.key === 't' && !e.metaKey && !e.ctrlKey) toggleFont(); });
+
+  // ---- colour areas under sketch figures (F) -----------------------------------
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'f' || e.metaKey || e.ctrlKey) return;
+    fillOn = !fillOn; applySheet(current);
+  });
 
   // ---- paper texture (P) -------------------------------------------------------
   addEventListener('keydown', (e) => {
@@ -487,6 +510,7 @@ export function mount(root: HTMLElement) {
     const pal = PALETTES[offset];
     el.style.setProperty('--paper', pal.paper); el.style.setProperty('--ink', pal.ink); el.style.setProperty('--acc', pal.acc);
     Object.assign(ht.params, { paper: hex(pal.paper), ink: hex(pal.ink), accent: hex(pal.acc), invert: pal.invert, dual: pal.dual, process: 'cmyk' in pal });
+    ht.params.fill = fillOn && !pal.invert; // blueprint stays one-colour linework
     showFig(k, reprint); $('.fno').textContent = String(k + 1);
     $('.pal').textContent = pal.label; $('.sheetno').textContent = `${k + 1}/${sheets.length}`;
     $('.bar .cmy').style.display = 'cmyk' in pal ? 'contents' : 'none';
@@ -518,7 +542,11 @@ export function mount(root: HTMLElement) {
   addEventListener('keydown', (e) => {
     if (e.key !== 'c' || e.metaKey || e.ctrlKey || busy) return;
     offset = (offset + 1) % PALETTES.length;
-    if (document.startViewTransition) document.startViewTransition(() => applySheet(current));
+    if (document.startViewTransition) {
+      const vt = document.startViewTransition(() => applySheet(current));
+      // pressing C again mid-crossfade skips this one: expected, not an error
+      vt.ready.catch(() => {}); vt.finished.catch(() => {});
+    }
     else applySheet(current);
   });
 
@@ -574,7 +602,7 @@ export function mount(root: HTMLElement) {
     $('.vp').textContent = `${innerWidth}×${innerHeight}`;
     $('.dpr').textContent = devicePixelRatio.toFixed(1);
     // halftone screen ruling: dots per inch of CSS space (CSS defines 96px = 1in)
-    $('.lpi').textContent = `halftone ${Math.round(96 / CELL)} LPI`;
+    spec();
   };
   addEventListener('pointermove', (e) => {
     const f = el.querySelector('.frame')!.getBoundingClientRect();
