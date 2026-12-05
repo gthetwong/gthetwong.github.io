@@ -38,7 +38,9 @@ export interface Params {
   ink2: RGB; angle2: number; offset2: [number, number]; // CSS px
   focus: [number, number]; // crop focal point, 0..1 from top-left (see photo.ts)
   sketch: boolean;
-  fill: boolean;       // sketch only: flat averaged-colour areas under the ink (needs setFill)     // pen-and-ink mode (contours + hatching) instead of dots
+  fill: boolean;
+  draw: number;
+  vecInk: boolean;     // sketch only: ink is drawn elsewhere (SVG, vectorize.ts) → shader paints washes only        // sketch only: 0..1 draw-in progress (1 = finished drawing)       // sketch only: flat averaged-colour areas under the ink (needs setFill)     // pen-and-ink mode (contours + hatching) instead of dots
   lens: boolean;       // cursor magnifier (+ accent tint near it) on/off
   tooth: number;       // 0..1 paper tooth: ink spreads unevenly → ragged dot edges
   process: boolean;    // CMYK four-colour mode (ink / ink2 / dual ignored)
@@ -53,7 +55,7 @@ precision highp float;
 uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uMouse; uniform vec2 uOff2; uniform vec2 uFocus;
 uniform float uCell; uniform float uAngle; uniform float uAngle2; uniform float uPush; uniform float uScale;
 uniform float uTime; uniform float uLevel; uniform float uDual; uniform float uMirror; uniform float uInvert;
-uniform float uRipHeat; uniform float uRipPush; uniform float uProcess; uniform float uTooth; uniform float uSketch; uniform float uFillOn; uniform sampler2D uFill;
+uniform float uRipHeat; uniform float uRipPush; uniform float uProcess; uniform float uTooth; uniform float uSketch; uniform float uDraw; uniform float uVecInk; uniform float uFillOn; uniform sampler2D uFill;
 uniform vec3 uPaper; uniform vec3 uInk; uniform vec3 uInk2; uniform vec3 uAcc;
 uniform vec3 uRip[${MAX_RIPPLES}];
 varying vec2 vUv;
@@ -143,6 +145,14 @@ float hatch(vec2 px, float ang, float sp, float w){
 }
 
 vec3 sketch(vec2 px){
+  if (uVecInk > .5) { // the lines live in an SVG on top; just the (blooming) wash
+    if (uFillOn < .5) return uPaper;
+    vec3 f = fillAt(px), q = floor(f * 255. + .5);
+    float tA = .25 + .35 * hash(q.rg + q.b * .37);
+    vec2 rp = mat2(.8, -.6, .6, .8) * px;
+    float soak = (vnoise(rp / (16. * uScale)) * .6 + vnoise(mat2(.8, .6, -.6, .8) * px / (5.3 * uScale)) * .4 - .5) * .16;
+    return mix(uPaper, f, .62 * smoothstep(0., .12, uDraw - tA - soak));
+  }
   // contours: Sobel operator = brightness gradient from the 8 neighbours.
   // Sampled 2px apart so hair/fabric noise doesn't turn into scribble.
   float s = 1.4 * uScale;
@@ -153,14 +163,30 @@ vec3 sketch(vec2 px){
   float gy = (tl + 2. * t + tr) - (bl + 2. * b + br);
   float edge = smoothstep(.45, 1.1, length(vec2(gx, gy)));
 
+  // ---- draw-in (uDraw 0→1): built up the way it'd be painted, not wiped ----
+  //  0 → .5   linework grows in organic patches (a noise field = "when the pen
+  //           gets here"; big blobs + smaller wiggle, so it spreads unevenly)
+  //  .25→ .75 colour areas bloom one by one (each area's own random moment,
+  //           soaking in from a ragged edge, like a wash taking to paper)
+  //  .55→ 1   hatching, light layers first, building the shadows up
+  // At uDraw = 1 every term is fully on, so the static image is unchanged.
+  float grow = vnoise(px / (90. * uScale)) * .65 + vnoise(px / (18. * uScale)) * .35;
+  float lineOn = smoothstep(grow - .03, grow + .03, uDraw * 2.1 - .05);
+  float hOn = (grow - .5) * .1; // hatch bands also creep in unevenly
+
   // tone: each darker band adds another hatch direction (like a drafter would)
   // (levels first: push light tones to paper so highlights stay unhatched)
   float tone = smoothstep(.2, .95, darkAt(px));
   float sp = uCell * 1.7, w = .9 * uScale;
-  float hch = hatch(px, .785, sp, w) * smoothstep(.3, .38, tone);          // 45°
-  hch = max(hch, hatch(px, -.785, sp, w) * smoothstep(.55, .62, tone));    // 135°
-  hch = max(hch, hatch(px, 0., sp, w) * smoothstep(.75, .8, tone));        // horizontal
-  hch = max(hch, hatch(px, .785, sp * .5, w) * smoothstep(.9, .95, tone)); // dense, for near-black
+  float hch = hatch(px, .785, sp, w) * smoothstep(.3, .38, tone)           // 45°
+    * smoothstep(0., .08, uDraw - .55 - hOn);
+  hch = max(hch, hatch(px, -.785, sp, w) * smoothstep(.55, .62, tone)      // 135°
+    * smoothstep(0., .08, uDraw - .65 - hOn));
+  hch = max(hch, hatch(px, 0., sp, w) * smoothstep(.75, .8, tone)          // horizontal
+    * smoothstep(0., .08, uDraw - .75 - hOn));
+  hch = max(hch, hatch(px, .785, sp * .5, w) * smoothstep(.9, .95, tone)   // dense, for near-black
+    * smoothstep(0., .08, uDraw - .85 - hOn));
+  edge *= lineOn;
 
   float ink = max(edge, hch * .85);
   ink = clamp(ink * (1. + gTooth * .6), 0., 1.); // uneven pressure / paper tooth
@@ -172,12 +198,22 @@ vec3 sketch(vec2 px){
   vec2 o = vec2(1.1 * uScale, 0.);
   vec3 f = fillAt(px);
   float dif = max(max(length(fillAt(px + o.xy) - fillAt(px - o.xy)), length(fillAt(px + o.yx) - fillAt(px - o.yx))), 0.);
-  float outline = smoothstep(.05, .14, dif);
+  float outline = smoothstep(.05, .14, dif) * lineOn;
+  // each area's bloom moment: a hash of its (flat) colour = a stable random
+  // number per area, no extra data needed
+  // (round, don't floor: 128/255 can come back as 127.9999 on some texels)
+  vec3 q = floor(f * 255. + .5);
+  float tA = .25 + .35 * hash(q.rg + q.b * .37);
+  // ragged wet edge. Value noise has a square grid that shows when you
+  // threshold it, so: two scales, each on a rotated grid, to break the squares
+  vec2 rp = mat2(.8, -.6, .6, .8) * px;
+  float soak = (vnoise(rp / (16. * uScale)) * .6 + vnoise(mat2(.8, .6, -.6, .8) * px / (5.3 * uScale)) * .4 - .5) * .16;
+  float washOn = smoothstep(0., .12, uDraw - tA - soak);
   // the wash already carries the value, so the hatching only needs to add
   // texture: lighter, and contours softened so the outlines lead
   float lines = max(outline * .9, max(edge, hch)); // photo contours keep the features
   lines = clamp(lines * (1. + gTooth * .6), 0., 1.);
-  vec3 wash = mix(uPaper, f, .62); // watercolour-ish: the paper lifts every area a little
+  vec3 wash = mix(uPaper, f, .62 * washOn); // watercolour-ish: the paper lifts every area a little
   return mix(wash, uInk, lines);
 }
 
@@ -298,7 +334,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     cell: 5, angle: .26, push: 0, mouse: [-9999, -9999], level: 0, time: 0,
     paper: hex('#f2f0eb'), ink: hex('#111111'), accent: hex('#ff3b00'),
     invert: false, mirror: false, dual: 0, ink2: hex('#0078bf'), angle2: 1.31, offset2: [0, 0],
-    process: false, tooth: 0, lens: true, sketch: false, fill: false, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
+    process: false, tooth: 0, lens: true, sketch: false, fill: false, draw: 1, vecInk: false, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
   };
 
   // cursor lens: follows the pointer over this canvas (lag + springy in/out)
@@ -319,7 +355,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     gl.uniform1f(u('uAngle'), p.angle); gl.uniform1f(u('uAngle2'), p.angle2);
     gl.uniform1f(u('uTime'), p.time); gl.uniform1f(u('uLevel'), p.level); gl.uniform1f(u('uDual'), p.dual);
     gl.uniform1f(u('uProcess'), p.process ? 1 : 0); gl.uniform1f(u('uTooth'), p.tooth);
-    gl.uniform1f(u('uSketch'), p.sketch ? 1 : 0); gl.uniform1f(u('uFillOn'), p.fill && hasFill ? 1 : 0);
+    gl.uniform1f(u('uSketch'), p.sketch ? 1 : 0); gl.uniform1f(u('uDraw'), p.draw); gl.uniform1f(u('uVecInk'), p.vecInk ? 1 : 0); gl.uniform1f(u('uFillOn'), p.fill && hasFill ? 1 : 0);
     gl.uniform1f(u('uMirror'), p.mirror ? 1 : 0); gl.uniform1f(u('uInvert'), p.invert ? 1 : 0);
     gl.uniform3fv(u('uPaper'), p.paper); gl.uniform3fv(u('uInk'), p.ink);
     gl.uniform3fv(u('uInk2'), p.ink2); gl.uniform3fv(u('uAcc'), p.accent);

@@ -33,6 +33,16 @@ This stage lives in `src/prototype/shared/halftone.ts`, in the function `sketch(
 - **Wash:** the fill colour mixed 62% with the paper colour, so the paper lifts every area and the ink reads clearly.
 - **Paper tooth:** the page's paper noise varies the ink pressure.
 
+### 3. Drawn-in animation (real pen strokes)
+
+A shader can only fade lines in place; it can't draw them. A drawn line grows from one end and needs to exist as a path, so on K the ink is vectorised. The code is in `src/prototype/shared/vectorize.ts`: `inkPlan(paintAreas(img))` builds the strokes and `mountInk(svg, plan)` draws them.
+
+- **Outlines:** every pixel edge between two areas becomes a unit segment. Segments are chained into polylines, breaking at junctions where three or more areas meet, which is where a hand lifts the pen. Each polyline is then simplified (Ramer–Douglas–Peucker) and smoothed (Chaikin). Longest strokes are drawn first, starting from their upper-left end.
+- **Hatching:** for each tone band there's a set of parallel wobbly lines, keeping only the parts inside the band. Each line is one path, drawn in one direction, light band first.
+- **Drawing:** each path has `pathLength="1"` and `stroke-dasharray: 1 1`. A dash offset of 1 hides the stroke and 0 shows it; values in between draw it from its first point. Pen speeds and windows are in `INK_TIMING`.
+- **Shader:** in this mode (`vecInk: true`) the shader paints only the washes, which bloom area by area.
+- **Size and speed:** for the 1499×2000 photo this gives about 85 outline strokes and 500 hatch lines, vectorised in about 40 ms.
+
 ## Settings
 
 ### Area settings: `PAINTERLY` in `regions.ts`

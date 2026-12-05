@@ -25,7 +25,17 @@ export const PAINTERLY = {
 };
 export type PainterlyOptions = typeof PAINTERLY;
 
+// Everything the painterly plate needs from one pass over the photo:
+//  canvas — flat averaged-colour areas (the washes; uploaded as a texture)
+//  area   — area id per working pixel (vectorize.ts traces outlines from it)
+//  tone   — 0..1 darkness per working pixel, levelled (vectorize.ts hatches it)
+export interface Painted { canvas: HTMLCanvasElement; w: number; h: number; area: Int32Array; tone: Float32Array }
+
 export function colourAreas(img: HTMLImageElement, opts: Partial<PainterlyOptions> = {}): HTMLCanvasElement {
+  return paintAreas(img, opts).canvas;
+}
+
+export function paintAreas(img: HTMLImageElement, opts: Partial<PainterlyOptions> = {}): Painted {
   const { width, paints: K, blurRadius: R, blurPasses, minArea } = { ...PAINTERLY, ...opts };
   const w = width, h = Math.round(width * img.naturalHeight / img.naturalWidth), n = w * h;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
@@ -131,5 +141,14 @@ export function colourAreas(img: HTMLImageElement, opts: Partial<PainterlyOption
     px[p * 4] = acc[a * 4] / c; px[p * 4 + 1] = acc[a * 4 + 1] / c; px[p * 4 + 2] = acc[a * 4 + 2] / c; px[p * 4 + 3] = 255;
   }
   ctx.putImageData(data, 0, 0);
-  return cv;
+
+  // tone for hatching: darkness of the blurred photo, with the same levels the
+  // shader uses (light tones pushed to paper so highlights stay unhatched)
+  const tone = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    const dark = 1 - (rgb[p * 3] * .299 + rgb[p * 3 + 1] * .587 + rgb[p * 3 + 2] * .114) / 255;
+    const t = Math.min(1, Math.max(0, (dark - .2) / .75)); tone[p] = t * t * (3 - 2 * t);
+  }
+  for (let p = 0; p < n; p++) if (area[p] < 0) area[p] = 0;
+  return { canvas: cv, w, h, area, tone };
 }

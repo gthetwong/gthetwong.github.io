@@ -33,7 +33,8 @@ import gsap from 'gsap';
 import Lenis from 'lenis';
 import { createHalftone, hex } from '../shared/halftone';
 import { COLOUR_PHOTO, photoName } from '../shared/photo';
-import { colourAreas } from '../shared/regions';
+import { paintAreas } from '../shared/regions';
+import { inkPlan, mountInk } from '../shared/vectorize';
 
 export const name = 'Drawing — J as a technical drawing, D-DIN';
 
@@ -94,6 +95,10 @@ ${ff('D-DIN Exp', 'D-DINExp.otf', 400)} ${ff('D-DIN Exp', 'D-DINExp-Bold.otf', 7
 /* CAD crosshair: full-span hairlines through the pointer + a square pick box.
    Replaces the cursor lens here (its magnify + accent tint read as a screen
    effect, not drafting). Overshoots the plate by 6px (short of the caption + dimension text). */
+/* vector ink for drawn figures (shared/vectorize.ts): real strokes over the wash */
+.kd .ink { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; display: none; }
+.kd .ink.on { display: block; }
+.kd .ink path { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-opacity: .92; }
 .kd .xh, .kd .xv, .kd .pick { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .15s; }
 .kd .xh { left: -6px; right: -6px; height: 1px; background: color-mix(in srgb, var(--ink) 70%, transparent); }
 .kd .xv { top: -6px; bottom: -6px; width: 1px; background: color-mix(in srgb, var(--ink) 70%, transparent); }
@@ -280,7 +285,7 @@ export function mount(root: HTMLElement) {
     <figure>
       <div class="dim h lb">${dimSvg(true)}<span class="v wv">—</span></div>
       <div class="dim y lb">${dimSvg(false)}<span class="v hv">—</span></div>
-      <div class="print"><canvas></canvas><i class="scan"></i><i class="xh"></i><i class="xv"></i><i class="pick"></i>
+      <div class="print"><canvas></canvas><svg class="ink" preserveAspectRatio="none" aria-hidden="true"></svg><i class="scan"></i><i class="xh"></i><i class="xv"></i><i class="pick"></i>
         <i class="crop tl ml"></i><i class="crop tr ml"></i><i class="crop bl ml"></i><i class="crop br ml"></i>
       </div>
       <figcaption class="lb"><span>Fig. <span class="fno">1</span> — <span class="fn">${photoName()}</span> · <span class="lpi">halftone</span></span><span class="xy">X ———— Y ————</span></figcaption>
@@ -393,11 +398,19 @@ export function mount(root: HTMLElement) {
   // Colour areas for sketch figures (F toggles): computed once per photo, off
   // the critical path (a beat after load) so paging to the sheet doesn't hitch.
   let fillOn = true;
-  const fills = new Map<string, HTMLCanvasElement>();
-  const fillFor = (name: string) => {
+  const painted = new Map<string, ReturnType<typeof paintAreas>>();
+  const paintedFor = (name: string) => {
     const im = getImg(name);
-    if (!fills.has(name) && im.complete && im.naturalWidth) fills.set(name, colourAreas(im));
-    return fills.get(name) ?? null;
+    if (!painted.has(name) && im.complete && im.naturalWidth) painted.set(name, paintAreas(im));
+    return painted.get(name) ?? null;
+  };
+  const fillFor = (name: string) => paintedFor(name)?.canvas ?? null;
+  // the drawn figure's linework: vectorised once, mounted into the SVG on demand
+  const inkSvg = el.querySelector<SVGSVGElement>('.ink')!;
+  let ink: ReturnType<typeof mountInk> | null = null, inkName = '';
+  const inkFor = (name: string) => {
+    if (inkName !== name) { const p = paintedFor(name); if (!p) return null; ink = mountInk(inkSvg, inkPlan(p)); inkName = name; }
+    return ink;
   };
   FIGS.filter((f) => f.sketch).forEach((f) =>
     getImg(f.colour).decode().then(() => setTimeout(() => fillFor(f.colour), 600)).catch(() => {}));
@@ -440,10 +453,22 @@ export function mount(root: HTMLElement) {
     shown = key;
     ht.params.sketch = fig.sketch; spec();
     if (fig.sketch) ht.setFill(fillFor(fig.colour));
+    const pen = fig.sketch ? inkFor(fig.colour) : null;
+    ht.params.vecInk = !!pen; inkSvg.classList.toggle('on', !!pen);
+    if (pen && !(reprint && !reduce)) pen.show();
     usePhoto(im, cmyk && !fig.sketch ? `${name} · 4-colour` : name);
     if (reprint && !reduce) {
-      rasterPass(1.1, .1);
-      gsap.fromTo(ht.params, { cell: 24 }, { cell: CELL, duration: 1.5, ease: 'expo.out', overwrite: 'auto' });
+      if (fig.sketch) {
+        // drawings are drawn, not printed: pen outlines (longest first) → washes
+        // bloom → hatching band by band. Pen: vectorize.ts; washes: sketch() shader.
+        rasT?.kill(); canvas.style.clipPath = '';
+        pen?.play();
+        gsap.fromTo(ht.params, { draw: 0 }, { draw: 1, duration: 3.4, ease: 'power1.inOut', delay: .3, overwrite: 'auto' });
+      } else {
+        ht.params.draw = 1;
+        rasterPass(1.1, .1);
+        gsap.fromTo(ht.params, { cell: 24 }, { cell: CELL, duration: 1.5, ease: 'expo.out', overwrite: 'auto' });
+      }
     }
   };
   new ResizeObserver(() => ht.resize()).observe(print);
