@@ -19,4 +19,4 @@ Third-party work used on this site. Keep this up to date when adding anything.
 
 ## Photography
 
-- `public/photos/portrait.jpg`, `public/photos/img-1583.jpg`: Graham Wong's own photos.
+- `public/photos/portrait.jpg`, `public/photos/img-1583.jpg`, `public/photos/img-3145.jpg`: Graham Wong's own photos.

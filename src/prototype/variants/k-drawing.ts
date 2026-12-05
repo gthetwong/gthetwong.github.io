@@ -32,7 +32,7 @@
 import gsap from 'gsap';
 import Lenis from 'lenis';
 import { createHalftone, hex } from '../shared/halftone';
-import { COLOUR_PHOTO, photoName, photoUrl } from '../shared/photo';
+import { COLOUR_PHOTO, photoName } from '../shared/photo';
 
 export const name = 'Drawing — J as a technical drawing, D-DIN';
 
@@ -77,8 +77,28 @@ ${ff('D-DIN Exp', 'D-DINExp.otf', 400)} ${ff('D-DIN Exp', 'D-DINExp-Bold.otf', 7
 .kd .lb { font: 400 10.5px/1.3 var(--label); letter-spacing: .1em; text-transform: uppercase; }
 
 /* ---- sheet border + zone markers -------------------------------------- */
-.kd .frame { position: fixed; z-index: 3; inset: 10px; border: 1px solid var(--ink); pointer-events: none; }
-.kd .frame::after { content: ''; position: absolute; inset: 14px; border: 1px solid var(--hair); }
+.kd .frame { position: fixed; z-index: 3; inset: 10px; pointer-events: none; }
+/* the border is four 1px edges (not a CSS border) so the intro can draw them as one pen loop */
+.kd .edge { position: absolute; background: var(--ink); }
+.kd .edge.t { left: 0; right: 0; top: 0; height: 1px; transform-origin: left; }
+.kd .edge.r { top: 0; bottom: 0; right: 0; width: 1px; transform-origin: top; }
+.kd .edge.b { left: 0; right: 0; bottom: 0; height: 1px; transform-origin: right; }
+.kd .edge.l { top: 0; bottom: 0; left: 0; width: 1px; transform-origin: bottom; }
+.kd .frame .inner { position: absolute; inset: 14px; border: 1px solid var(--hair); }
+/* the plotter's pen: an accent nib that rides the leading edge while drawing */
+.kd .nib { position: absolute; left: 0; top: 0; width: 5px; height: 5px; margin: -2px 0 0 -2px; border-radius: 50%;
+  background: var(--acc); opacity: 0; }
+/* the halftone's raster pass: a thin line at the bottom of what's been scanned so far */
+.kd .scan { position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--acc); opacity: 0; pointer-events: none; }
+/* CAD crosshair: full-span hairlines through the pointer + a square pick box.
+   Replaces the cursor lens here (its magnify + accent tint read as a screen
+   effect, not drafting). Overshoots the plate by 6px (short of the caption + dimension text). */
+.kd .xh, .kd .xv, .kd .pick { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .15s; }
+.kd .xh { left: -6px; right: -6px; height: 1px; background: color-mix(in srgb, var(--ink) 70%, transparent); }
+.kd .xv { top: -6px; bottom: -6px; width: 1px; background: color-mix(in srgb, var(--ink) 70%, transparent); }
+.kd .pick { width: 9px; height: 9px; margin: -4px 0 0 -4px; border: 1px solid var(--ink); background: var(--paper); box-sizing: border-box; }
+.kd .print.aim .xh, .kd .print.aim .xv, .kd .print.aim .pick { opacity: 1; }
+.kd .print.aim canvas { cursor: none; }
 .kd .zones { position: absolute; display: flex; justify-content: space-around; color: var(--soft); }
 .kd .zones.t, .kd .zones.b { left: 14px; right: 14px; height: 14px; align-items: center; }
 .kd .zones.t { top: 0; } .kd .zones.b { bottom: 0; }
@@ -108,7 +128,10 @@ ${ff('D-DIN Exp', 'D-DINExp.otf', 400)} ${ff('D-DIN Exp', 'D-DINExp-Bold.otf', 7
 /* ---- text column --------------------------------------------------------- */
 .kd .text { display: flex; flex-direction: column; justify-content: space-between; gap: 28px;
   min-height: calc(100svh - var(--pad) * 2 - 14px); padding-bottom: 44px; box-sizing: border-box; }
-.kd .top { display: flex; justify-content: space-between; gap: 16px; }
+.kd .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 48px; }
+/* header = 2 columns: name + status readouts (left, wraps within its column) | nav (right).
+   Keeps the readouts from running underneath the links. */
+.kd .top .who { flex: 1; min-width: 0; }
 .kd .top nav { display: flex; gap: 22px; }
 .kd .top span, .kd .top button, .kd figcaption span { white-space: nowrap; }
 .kd .top button { all: unset; cursor: pointer; border-bottom: 1px solid currentColor; }
@@ -172,7 +195,7 @@ ${ff('D-DIN Exp', 'D-DINExp.otf', 400)} ${ff('D-DIN Exp', 'D-DINExp-Bold.otf', 7
 .kd .crop.br { right: -14px; bottom: -14px; border-left-width: 1px; border-top-width: 1px; }
 
 /* status line under the top bar */
-.kd .status { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.kd .status { display: flex; gap: 6px 18px; flex-wrap: wrap; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .kd .status b { font-weight: 400; color: var(--ink); }
 .kd .top sup { font-size: 7.5px; margin-left: 2px; color: var(--soft); vertical-align: 5px; }
 
@@ -246,6 +269,7 @@ export function mount(root: HTMLElement) {
   root.innerHTML = `
   <div class="kd">
     <div class="frame">
+      <i class="edge t"></i><i class="edge r"></i><i class="edge b"></i><i class="edge l"></i><div class="inner"></div><i class="nib"></i>
       <div class="zones t">${zones(8, (i) => String(i + 1))}</div><div class="zones b">${zones(8, (i) => String(i + 1))}</div>
       <div class="zones l">${zones(4, (i) => 'ABCD'[i])}</div><div class="zones r">${zones(4, (i) => 'ABCD'[i])}</div>
       <div class="ticks t ml"></div><div class="ticks b ml"></div><div class="ticks l ml"></div><div class="ticks r ml"></div>
@@ -255,20 +279,20 @@ export function mount(root: HTMLElement) {
     <figure>
       <div class="dim h lb">${dimSvg(true)}<span class="v wv">—</span></div>
       <div class="dim y lb">${dimSvg(false)}<span class="v hv">—</span></div>
-      <div class="print"><canvas></canvas>
+      <div class="print"><canvas></canvas><i class="scan"></i><i class="xh"></i><i class="xv"></i><i class="pick"></i>
         <i class="crop tl ml"></i><i class="crop tr ml"></i><i class="crop bl ml"></i><i class="crop br ml"></i>
       </div>
-      <figcaption class="lb"><span>Fig. 1 — <span class="fn">${photoName()}</span> · <span class="lpi">halftone</span> @ 15°</span><span class="xy">X ———— Y ————</span></figcaption>
+      <figcaption class="lb"><span>Fig. <span class="fno">1</span> — <span class="fn">${photoName()}</span> · <span class="lpi">halftone</span> @ 15°</span><span class="xy">X ———— Y ————</span></figcaption>
     </figure>
 
     <div class="col">
     <section class="text sheet s1">
       <div>
-        <div class="top lb"><span>Graham Wong</span>
-          <nav><span>Projects<sup class="ml">03</sup></span><span>Drawings<sup class="ml">00</sup></span><button class="font">Type: D-DIN</button></nav></div>
+        <div class="top lb"><div class="who"><span>Graham Wong</span>
         <div class="status mx ml"><span>Local <b class="clock">--:--:--</b></span><span>VP <b class="vp">—</b></span>
           <span>DPR <b class="dpr">—</b></span><span>Cursor <b class="zone">—</b></span><span>Labels <b>M</b></span><span>Paper <b class="ppr">On</b> P</span><span>Sheet <b class="sheetno">1/3</b></span><span>Repro <b class="pal">Ink</b></span>
-          <span>Inks<span class="bar"><i style="background:var(--paper)"></i><i style="background:var(--ink)"></i><i style="background:color-mix(in srgb,var(--ink) 75%,var(--paper))"></i><i style="background:color-mix(in srgb,var(--ink) 50%,var(--paper))"></i><i style="background:color-mix(in srgb,var(--ink) 25%,var(--paper))"></i><i style="background:var(--acc)"></i><span class="cmy"><i style="background:#00a0e8"></i><i style="background:#e4007f"></i><i style="background:#ffee00"></i></span></span></span></div>
+          <span>Inks<span class="bar"><i style="background:var(--paper)"></i><i style="background:var(--ink)"></i><i style="background:color-mix(in srgb,var(--ink) 75%,var(--paper))"></i><i style="background:color-mix(in srgb,var(--ink) 50%,var(--paper))"></i><i style="background:color-mix(in srgb,var(--ink) 25%,var(--paper))"></i><i style="background:var(--acc)"></i><span class="cmy"><i style="background:#00a0e8"></i><i style="background:#e4007f"></i><i style="background:#ffee00"></i></span></span></span></div></div>
+          <nav><span>Projects<sup class="ml">03</sup></span><span>Drawings<sup class="ml">00</sup></span><button class="font">Type: D-DIN</button></nav></div>
       </div>
       <div>
         <div class="idx mx ml"><span>(00) Ident</span><span class="r">Sheet 1 / 3</span></div>
@@ -346,31 +370,80 @@ export function mount(root: HTMLElement) {
   // ---- halftone (same as J: uncropped, fine screen, cursor lens) -------------
   const ht = createHalftone(canvas);
   const CELL = 3.5; ht.params.cell = CELL;
+  ht.params.lens = false; // the crosshair (below) replaces the lens on this variant
   const TOOTH = .35; ht.params.tooth = TOOTH; // ink soaks into paper fibres: ragged dot edges
-  // Two plates: the B&W photo for every palette, and a colour one that only the
-  // Process palette swaps in (C easter egg — "sent to a different press").
-  const load = (src: string) => { const im = new Image(); im.src = src; return im; };
-  const mono = load(photoUrl()), colour = load(`/photos/${COLOUR_PHOTO}.jpg`);
-  let img = mono;
+  // ---- figures: each sheet has its own photo (Fig. 1 / 2 / 3) ------------------
+  // The plate is sticky (desktop), so paging to a sheet re-prints it with that
+  // sheet's figure: the raster pass + dot resolve from the intro, replayed.
+  // mono = used by the one-ink palettes (they only read brightness), colour =
+  // used by Process (CMYK). A colour photo can serve as both.
+  const FIGS = [
+    { mono: photoName(), colour: COLOUR_PHOTO }, // 1 Ident (?photo= overrides)
+    { mono: photoName(), colour: COLOUR_PHOTO }, // 2 Details: TODO photo 2 (old drawing on the desk?)
+    { mono: 'img-3145',  colour: 'img-3145' },   // 3 Say hello
+  ];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const imgs = new Map<string, HTMLImageElement>();
+  const getImg = (name: string) => {
+    if (!imgs.has(name)) { const im = new Image(); im.src = `/photos/${encodeURIComponent(name)}.jpg`; imgs.set(name, im); }
+    return imgs.get(name)!;
+  };
+  FIGS.forEach((f) => { getImg(f.mono); getImg(f.colour); }); // preload: no wait when paging
+  let img = getImg(FIGS[0].mono);
   // Show a photo on the plate: canvas ratio, dimension lines, caption, texture.
   // Synchronous on purpose, so a view transition snapshot sees the new plate.
-  const usePhoto = (im: HTMLImageElement, name: string) => {
+  const usePhoto = (im: HTMLImageElement, label: string) => {
     img = im;
     el.style.setProperty('--ar', String(im.naturalWidth / im.naturalHeight));
     $('.wv').textContent = String(im.naturalWidth); $('.hv').textContent = String(im.naturalHeight);
-    $('.fn').textContent = name;
+    $('.fn').textContent = label;
     ht.resize(); ht.setSource(im);
   };
-  mono.onload = () => requestAnimationFrame(() => { if (img === mono) usePhoto(mono, photoName()); });
+  // Raster pass: reveal the canvas top→bottom behind a thin scan line.
+  const scan = $('.scan'); let rasT: gsap.core.Tween | undefined;
+  const rasterPass = (duration: number, delay = 0) => {
+    rasT?.kill(); const ras = { p: 0 };
+    canvas.style.clipPath = 'inset(0 0 100% 0)';
+    rasT = gsap.to(ras, { p: 1, duration, delay, ease: 'power1.inOut',
+      onStart: () => { scan.style.opacity = '1'; },
+      onUpdate: () => {
+        canvas.style.clipPath = `inset(0 0 ${(1 - ras.p) * 100}% 0)`;
+        scan.style.transform = `translateY(${ras.p * print.clientHeight}px)`;
+      },
+      onComplete: () => { canvas.style.clipPath = ''; gsap.to(scan, { opacity: 0, duration: .3 }); } });
+  };
+  // Put sheet k's figure on the plate (for the current palette). `reprint`
+  // replays the print-in; otherwise it swaps instantly (palette crossfade, load).
+  let shown = '';
+  const showFig = (k: number, reprint: boolean) => {
+    const cmyk = 'cmyk' in PALETTES[offset], fig = FIGS[k];
+    const name = cmyk ? fig.colour : fig.mono, key = `${name}|${cmyk}`, im = getImg(name);
+    if (key === shown) return;
+    if (!im.complete || !im.naturalWidth) { // not loaded yet: show it when it lands
+      im.addEventListener('load', () => { if (current === k) showFig(k, false); }, { once: true }); return;
+    }
+    shown = key;
+    usePhoto(im, cmyk ? `${name} · 4-colour` : name);
+    if (reprint && !reduce) {
+      rasterPass(1.1, .1);
+      gsap.fromTo(ht.params, { cell: 24 }, { cell: CELL, duration: 1.5, ease: 'expo.out', overwrite: 'auto' });
+    }
+  };
   new ResizeObserver(() => ht.resize()).observe(print);
 
   // ---- cursor readout, in photo pixels (like a CAD status bar) ----------------
+  // + the crosshair: no lag or easing on purpose — CAD cursors are exact.
   const pad = (n: number) => String(Math.round(n)).padStart(4, '0');
+  const [xh, xv, pick] = ['.xh', '.xv', '.pick'].map((q) => $(q));
   canvas.addEventListener('pointermove', (e) => {
-    const r = canvas.getBoundingClientRect();
-    xyEl.textContent = `X ${pad((e.clientX - r.left) / r.width * img.naturalWidth)}  Y ${pad((e.clientY - r.top) / r.height * img.naturalHeight)}`;
+    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    xyEl.textContent = `X ${pad(x / r.width * img.naturalWidth)}  Y ${pad(y / r.height * img.naturalHeight)}`;
+    if (e.pointerType !== 'mouse') return; // no hover on touch: skip the crosshair
+    print.classList.add('aim');
+    xh.style.transform = `translateY(${y}px)`; xv.style.transform = `translateX(${x}px)`;
+    pick.style.transform = `translate(${x}px, ${y}px)`;
   });
-  canvas.addEventListener('pointerleave', () => { xyEl.textContent = 'X ———— Y ————'; });
+  canvas.addEventListener('pointerleave', () => { xyEl.textContent = 'X ———— Y ————'; print.classList.remove('aim'); });
 
   // ---- type toggle (T) for comparison ------------------------------------------
   const fontBtn = el.querySelector<HTMLElement>('.font')!;
@@ -410,13 +483,11 @@ export function mount(root: HTMLElement) {
 
   // Apply a sheet's state instantly (no animation — the transition animates it).
   // Palette is site-wide now; only the sheet number depends on k.
-  const applySheet = (k: number) => {
+  const applySheet = (k: number, reprint = false) => {
     const pal = PALETTES[offset];
     el.style.setProperty('--paper', pal.paper); el.style.setProperty('--ink', pal.ink); el.style.setProperty('--acc', pal.acc);
     Object.assign(ht.params, { paper: hex(pal.paper), ink: hex(pal.ink), accent: hex(pal.acc), invert: pal.invert, dual: pal.dual, process: 'cmyk' in pal });
-    // Process swaps to the colour plate (if it's loaded); every other palette is B&W
-    const want = 'cmyk' in pal && colour.complete && colour.naturalWidth ? colour : mono;
-    if (want !== img && want.complete) usePhoto(want, want === colour ? `${COLOUR_PHOTO} · 4-colour` : photoName());
+    showFig(k, reprint); $('.fno').textContent = String(k + 1);
     $('.pal').textContent = pal.label; $('.sheetno').textContent = `${k + 1}/${sheets.length}`;
     $('.bar .cmy').style.display = 'cmyk' in pal ? 'contents' : 'none';
     ht.render(); // make sure the canvas shows the new state before the snapshot reveals it
@@ -429,7 +500,7 @@ export function mount(root: HTMLElement) {
   const paged = () => innerWidth > 860; // phones: sheets are taller than the screen, so free scroll
 
   const goTo = (k: number) => new Promise<void>((done) => {
-    busy = true; current = k; applySheet(k);
+    busy = true; current = k; applySheet(k, true);
     // lock: ignore user scroll while it runs; force: run even though Lenis is stopped
     lenis.scrollTo(sheetY(k), { duration: DUR / 1000, easing: easeFn, lock: true, force: true,
       onComplete: () => { busy = false; done(); } });
@@ -442,7 +513,7 @@ export function mount(root: HTMLElement) {
     if (busy || paged()) return;
     let k = 0;
     sheets.forEach((sh, i) => { if (sh.getBoundingClientRect().top < innerHeight * .5) k = i; });
-    if (k !== current) { current = k; applySheet(k); }
+    if (k !== current) { current = k; applySheet(k, true); }
   };
   addEventListener('keydown', (e) => {
     if (e.key !== 'c' || e.metaKey || e.ctrlKey || busy) return;
@@ -519,11 +590,84 @@ export function mount(root: HTMLElement) {
     if (el.dataset.labels === 'min') delete el.dataset.labels; else el.dataset.labels = 'min';
   });
 
-  // ---- intro: dots resolve, name rises, annotations draw in -------------------
+  // ---- intro: the sheet is PLOTTED, like a pen plotter drawing it ---------------
+  // 1. the pen traces the border in one continuous loop (accent nib at the tip)
+  // 2. zone numbers + ruler ticks run along each edge; registration marks spin in
+  // 3. the plate gets a raster pass top→bottom while the dots resolve
+  // 4. dimension lines extend from their centre out to the arrowheads
+  // 5. text blocks are swept left→right, in reading order, as they come into view
+  //    (IntersectionObserver), so sheets 2/3 draw themselves the first time you
+  //    arrive. Drawn once — revisiting doesn't redraw.
+  // Everything is clip-path (or transform) only: no layout shift, and if a
+  // browser can't animate it the content is simply there.
+  const SHOW = 'inset(0% 0% 0% 0%)';
+  const LTR = 'inset(0% 100% 0% 0%)', TTB = 'inset(0% 0% 100% 0%)', RTL = 'inset(0% 0% 0% 100%)', BTT = 'inset(100% 0% 0% 0%)';
+  const FROM_MID_X = 'inset(0% 50% 0% 50%)', FROM_MID_Y = 'inset(50% 0% 50% 0%)', DIAG = 'inset(0% 100% 100% 0%)';
+  const reveal = (t: gsap.TweenTarget, from: string, vars: gsap.TweenVars = {}) =>
+    gsap.fromTo(t, { clipPath: from }, { clipPath: SHOW, duration: .7, ease: 'power2.inOut', clearProps: 'clipPath', ...vars });
+
   gsap.from(ht.params, { cell: 30, duration: 2.4, ease: 'expo.out' });
-  gsap.from('.kd h1 .w span', { yPercent: 105, duration: 1.3, ease: 'expo.out', stagger: .08, delay: .2 });
-  gsap.from('.kd .dim, .kd figcaption', { opacity: 0, duration: .8, delay: 1 });
-  gsap.from('.kd .s1 .intro, .kd .s1 tr, .kd .s1 .bottom', { opacity: 0, y: 12, duration: .9, stagger: .05, delay: .7 });
+  gsap.from('.kd h1 .w span', { yPercent: 105, duration: 1.3, ease: 'expo.out', stagger: .08, delay: .5 });
+
+  if (!reduce) {
+    // 1. border loop. penLoop() draws any box's four .edge elements as ONE
+    //    pen stroke: a single tween over the perimeter distance; each edge fills
+    //    as the pen passes it, and the .nib sits at the current point.
+    const penLoop = (box: HTMLElement, vars: gsap.TweenVars) => {
+      const nib = box.querySelector<HTMLElement>(':scope > .nib')!;
+      const edges = ['t', 'r', 'b', 'l'].map((c) => box.querySelector<HTMLElement>(`:scope > .edge.${c}`)!);
+      gsap.set(edges, { scale: 0 });
+      const pen = { d: 0 };
+      return gsap.to(pen, {
+        d: 1, ease: 'power1.inOut', ...vars,
+        onStart: () => { nib.style.opacity = '1'; },
+        onUpdate: () => {
+          const W = box.clientWidth, H = box.clientHeight, P = 2 * (W + H);
+          let d = pen.d * P;
+          [W, H, W, H].forEach((len, i) => {
+            const f = Math.min(1, Math.max(0, d / len)); d -= len;
+            gsap.set(edges[i], i % 2 ? { scaleY: f, scaleX: 1 } : { scaleX: f, scaleY: 1 });
+          });
+          // nib along the loop: top L→R, right T→B, bottom R→L, left B→T
+          let q = pen.d * P, x = 0, y = 0;
+          if (q < W) x = q; else if ((q -= W) < H) { x = W; y = q; }
+          else if ((q -= H) < W) { x = W - q; y = H; } else { q -= W; y = H - q; }
+          nib.style.transform = `translate(${x}px, ${y}px)`;
+        },
+        onComplete: () => { gsap.to(nib, { opacity: 0, duration: .3 }); gsap.set(edges, { clearProps: 'transform' }); },
+      });
+    };
+    penLoop($('.frame'), { duration: 1.6 });
+    // 2. annotations follow the pen round: each edge's zones/ticks run the same direction
+    const along: [string, string][] = [['t', LTR], ['r', TTB], ['b', RTL], ['l', BTT]];
+    along.forEach(([c, from], i) => reveal(`.kd .zones.${c}, .kd .ticks.${c}`, from, { duration: .6, delay: .35 + i * .4 }));
+    gsap.from('.kd .frame .inner', { opacity: 0, duration: .6, delay: 1.4 });
+    gsap.from('.kd .reg', { scale: 0, rotation: -90, duration: .6, ease: 'back.out(2)', stagger: .4, delay: .2 });
+
+    // 3. raster pass over the plate (dots resolve via the cell tween above)
+    rasterPass(1.8, .3);
+
+    // 4. dimension lines, crop marks, caption
+    reveal('.kd .dim.h', FROM_MID_X, { duration: .8, delay: 1.1, ease: 'power3.out' });
+    reveal('.kd .dim.y', FROM_MID_Y, { duration: .8, delay: 1.25, ease: 'power3.out' });
+    gsap.from('.kd .crop', { scale: 0, duration: .4, ease: 'power2.out', stagger: .08, delay: 1.9 });
+    reveal('.kd figcaption', LTR, { duration: .9, delay: 2 });
+
+    // 5. text blocks, swept in as they enter the viewport
+    const blocks = [...el.querySelectorAll<HTMLElement>(
+      '.top, .status, .idx, h2, .intro, .lede, .detail, p:has(.mail), tr, .notes, .tb')];
+    const fromOf = (b: HTMLElement) => b.matches('.tb') ? DIAG : LTR;
+    blocks.forEach((b) => gsap.set(b, { clipPath: fromOf(b) }));
+    const born = performance.now();
+    const io = new IntersectionObserver((entries) => {
+      const hits = entries.filter((e) => e.isIntersecting).map((e) => e.target as HTMLElement)
+        .sort((a, b) => blocks.indexOf(a) - blocks.indexOf(b)); // reading order, not callback order
+      // the first batch waits for the border pen to get going
+      const wait = Math.max(0, .6 - (performance.now() - born) / 1000);
+      hits.forEach((b, i) => { io.unobserve(b); reveal(b, fromOf(b), { delay: wait + i * .07 }); });
+    }); // any pixel visible → draw (a margin here can strand blocks near a sheet's bottom edge)
+    blocks.forEach((b) => io.observe(b));
+  }
 
   const t0 = performance.now();
   const loop = (now: number) => {

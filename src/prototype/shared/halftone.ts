@@ -33,6 +33,7 @@ export interface Params {
   dual: number;        // 0..1 second ink layer strength
   ink2: RGB; angle2: number; offset2: [number, number]; // CSS px
   focus: [number, number]; // crop focal point, 0..1 from top-left (see photo.ts)
+  lens: boolean;       // cursor magnifier (+ accent tint near it) on/off
   tooth: number;       // 0..1 paper tooth: ink spreads unevenly → ragged dot edges
   process: boolean;    // CMYK four-colour mode (ink / ink2 / dual ignored)
   rippleHeat: number;  // how much a ripple tints dots with the accent colour
@@ -216,7 +217,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     cell: 5, angle: .26, push: 0, mouse: [-9999, -9999], level: 0, time: 0,
     paper: hex('#f2f0eb'), ink: hex('#111111'), accent: hex('#ff3b00'),
     invert: false, mirror: false, dual: 0, ink2: hex('#0078bf'), angle2: 1.31, offset2: [0, 0],
-    process: false, tooth: 0, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
+    process: false, tooth: 0, lens: true, rippleHeat: .45, ripplePush: 18, focus: photoFocus(),
   };
 
   // cursor lens: follows the pointer over this canvas (lag + springy in/out)
@@ -230,7 +231,7 @@ export function createHalftone(canvas: HTMLCanvasElement) {
     gl.uniform2f(u('uRes'), canvas.width, canvas.height);
     gl.uniform2f(u('uMouse'), mx, my);
     const [lx, ly] = toPx(cursor.x, cursor.y);
-    gl.uniform2f(u('uLensPos'), lx, ly); gl.uniform1f(u('uLensAmt'), cursor.amt);
+    gl.uniform2f(u('uLensPos'), lx, ly); gl.uniform1f(u('uLensAmt'), p.lens ? cursor.amt : 0);
     gl.uniform1f(u('uLensRad'), cursor.radius * s); gl.uniform1f(u('uLensStr'), cursor.strength);
     gl.uniform2f(u('uOff2'), p.offset2[0] * s, p.offset2[1] * s);
     gl.uniform1f(u('uCell'), p.cell * s); gl.uniform1f(u('uPush'), p.push * s); gl.uniform1f(u('uScale'), s);
