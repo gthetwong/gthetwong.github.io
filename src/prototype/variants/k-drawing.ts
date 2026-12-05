@@ -386,7 +386,9 @@ export function mount(root: HTMLElement) {
   const FIGS = [
     { mono: photoName(), colour: COLOUR_PHOTO, sketch: false }, // 1 Ident (?photo= overrides)
     { mono: photoName(), colour: COLOUR_PHOTO, sketch: false }, // 2 Details: TODO photo 2 (old drawing on the desk?)
-    { mono: 'img-3145',  colour: 'img-3145', sketch: true }, // 3 Say hello, as a pen-and-ink drawing
+    { mono: 'img-3145',  colour: 'img-3145', sketch: false }, // 3 Say hello
+    // sketch: true = painterly pen-and-ink + vector draw-in (tried on Fig. 3 in a06de9f;
+    // lost facial detail on a portrait — kept for object/line-art figures, see docs/painterly-filter.md)
   ];
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const imgs = new Map<string, HTMLImageElement>();

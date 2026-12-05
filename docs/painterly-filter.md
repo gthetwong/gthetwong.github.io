@@ -88,8 +88,15 @@ ht.render();
 
 Photos that work best have clear light and shadow and a few big colour masses. Very busy scenes break into many small areas.
 
+## Status (2026-12-05)
+
+- Tried on Fig. 3, the "Say hello" portrait, in commit `a06de9f`. The vector draw-in animates convincingly, but it loses the facial detail that makes a portrait read, so Fig. 3 went back to halftone.
+- Kept as a **side project**. It suits subjects with strong, simple shapes: objects, hands and tools, Graham's old technical drawings (line art), or a standalone tool page. Re-enable it on a K figure with `sketch: true` in `FIGS`.
+
 ## Possible next steps
 
-- **Export tool:** a page that loads any photo, renders it at full resolution and saves a PNG, for making painterly prints of existing photos.
+- **Export tool / side project page:** drop in any photo, tweak the settings, watch it get drawn, and save a full-resolution PNG (or the SVG linework).
+- **More detail for faces:** also trace the photo's own edges (Sobel → threshold → thin → chain) into strokes, not only the area boundaries.
+- **Line weight:** taper strokes at each end and vary width with "pressure", like a real pen.
 - **Better colour distance:** cluster in a perceptual colour space (OKLab) rather than weighted RGB, so the paints split along differences the eye notices.
 - **Edge-preserving blur:** a bilateral or Kuwahara filter keeps boundaries crisp while still smoothing inside areas. Kuwahara on its own already looks painterly.
